@@ -39,8 +39,16 @@ cognito_config.json
 *.pfx
 
 # AgentCore
-agentcore/.env.local
+# agentcore.json holds the live Cognito client secret injected at deploy time.
+**/agentcore/agentcore.json
+**/agentcore/.env.local
+**/agentcore/.cli/
 .agentcore/
+
+# Build/dependency dirs (nested projects)
+**/node_modules/
+**/.venv/
+**/cdk.out/
 
 # AWS
 .aws/

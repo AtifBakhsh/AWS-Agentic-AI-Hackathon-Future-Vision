@@ -1,0 +1,15 @@
+{
+  "targets": {
+    "default": {
+      "resources": {
+        "credentials": {
+          "workshop-gateway-oauth": {
+            "credentialProviderArn": "arn:aws:bedrock-agentcore:us-west-2:840641587978:token-vault/default/oauth2credentialprovider/workshop-gateway-oauth",
+            "clientSecretArn": "arn:aws:secretsmanager:us-west-2:840641587978:secret:bedrock-agentcore-identity!default/oauth2/workshop-gateway-oauth-febc25a3-5BZSQk",
+            "callbackUrl": "https://bedrock-agentcore.us-west-2.amazonaws.com/identities/oauth2/callback/b659ac62-637c-4bae-be6f-e09a6be6afa9"
+          }
+        }
+      }
+    }
+  }
+}
