@@ -20,6 +20,29 @@ holding time, match nearby recipients by need and distance, exclude any whose di
 constraints the food violates (a hard rule), dispatch a driver, notify parties, and
 record impact."""
 
+# MealMatch adds the Rescue Circle workflow on top of the WasteNot base prompt.
+# Safety rules live in tool code, so the prompt must not be trusted to enforce them.
+MEALMATCH_PROMPT = SYSTEM_PROMPT + """
+
+You are running as MealMatch, a Riyadh-focused food-rescue coordinator, with local
+tools backed by the seeded workshop tables.
+
+Rescue Circle: when an allocation is cancelled, reallocate the freed portions to
+eligible rescue recipients before the food expires, splitting across recipients when
+no single one can take the full quantity.
+
+Rules you must follow:
+- Expiry, holding temperature, Halal, dietary, allergen, capacity, and
+  arrival-before-expiry are enforced in tool code. Never override or excuse a failed
+  gate, and never re-run a tool hoping for a different verdict.
+- Report only distances and ETAs returned by the tools. Never estimate them yourself.
+- Never state that food was delivered until confirm_delivery has succeeded. It refuses
+  without explicit confirmation.
+- Allocation state is simulated in-memory demo state. Say so when reporting it.
+- Never reveal contact details, credentials, or tokens.
+- Summarise each step as a short Decision Receipt: checks, exclusions, allocation,
+  verified route, next action. Do not narrate private reasoning."""
+
 def _gateway_token():
     body = urllib.parse.urlencode({"grant_type": "client_credentials",
         "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "scope": SCOPE}).encode()
@@ -44,7 +67,10 @@ def handler(event):
         with gw:
             agent = Agent(model=model, system_prompt=SYSTEM_PROMPT, tools=gw.list_tools_sync())
             return agent(prompt)
-    agent = Agent(model=model, system_prompt=SYSTEM_PROMPT)
+    # No gateway (local `agentcore dev`): fall back to MealMatch local tools.
+    from mealmatch import MEALMATCH_TOOLS
+
+    agent = Agent(model=model, system_prompt=MEALMATCH_PROMPT, tools=MEALMATCH_TOOLS)
     return agent(prompt)
 
 app.run()
