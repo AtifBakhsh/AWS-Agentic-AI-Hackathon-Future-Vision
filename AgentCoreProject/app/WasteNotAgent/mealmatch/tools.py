@@ -27,6 +27,23 @@ from .state import Listing
 CONFIRM_PHRASE = "CONFIRM"
 
 
+def _resolve(listing_id: str) -> tuple[Listing | None, str, dict[str, Any] | None]:
+    """Resolve a listing by id, falling back to the current demo listing.
+
+    Returns (listing, resolved_id, error_receipt). When ``listing_id`` is empty
+    the current listing is used, so a conversational caller need not repeat the
+    id on every turn.
+    """
+    resolved = listing_id.strip() if listing_id else ""
+    if not resolved:
+        current = state.current_id()
+        if current is None:
+            return None, "", None  # signals "no listing anywhere"
+        resolved = current
+    listing = state.get(resolved)
+    return listing, resolved, None
+
+
 def _tags(raw: str) -> tuple[str, ...]:
     """Split a comma/space separated tag string into normalised tokens."""
     text = raw.strip().lower()
@@ -124,6 +141,7 @@ def register_surplus(
         rescue_circle_opt_in=rescue_circle_opt_in,
     )
     state.put(Listing(surplus=surplus))
+    state.set_current(surplus.listing_id)
 
     from .gates import check_expiry, check_holding_temperature
 
@@ -160,7 +178,7 @@ def register_surplus(
 
 
 @tool
-def find_matches(listing_id: str, allocate: bool = True) -> dict[str, Any]:
+def find_matches(listing_id: str = "", allocate: bool = True) -> dict[str, Any]:
     """Rank recipients for a listing and optionally allocate portions.
 
     Runs every hard gate per recipient, verifies each ETA against the Amazon
@@ -173,9 +191,14 @@ def find_matches(listing_id: str, allocate: bool = True) -> dict[str, Any]:
     Returns:
         A Decision Receipt with checks, exclusions, and the allocation.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("find_matches", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "find_matches",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     surplus = listing.surplus
     donor = repository.load_donors()[surplus.donor_id]
@@ -237,20 +260,25 @@ def find_matches(listing_id: str, allocate: bool = True) -> dict[str, Any]:
 
 
 @tool
-def record_cancellation(listing_id: str, recipient_id: str) -> dict[str, Any]:
+def record_cancellation(recipient_id: str, listing_id: str = "") -> dict[str, Any]:
     """Cancel a recipient's allocation and free its portions.
 
     Args:
-        listing_id: Listing id.
         recipient_id: Recipient whose allocation is being cancelled.
+        listing_id: Listing id. Leave empty to use the current listing.
 
     Returns:
         A Decision Receipt showing freed portions and whether Rescue Circle
         may proceed without a further confirmation.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("record_cancellation", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "record_cancellation",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     target = next(
         (a for a in listing.allocations if a.recipient_id == recipient_id and a.status == "allocated"),
@@ -298,7 +326,7 @@ def record_cancellation(listing_id: str, recipient_id: str) -> dict[str, Any]:
 
 
 @tool
-def run_rescue_circle(listing_id: str, donor_confirmed: bool = False) -> dict[str, Any]:
+def run_rescue_circle(listing_id: str = "", donor_confirmed: bool = False) -> dict[str, Any]:
     """Reallocate freed portions to eligible rescue recipients before expiry.
 
     Splits across multiple recipients when no single one can absorb the whole
@@ -306,16 +334,21 @@ def run_rescue_circle(listing_id: str, donor_confirmed: bool = False) -> dict[st
     into Rescue Circle.
 
     Args:
-        listing_id: Listing id.
+        listing_id: Listing id. Leave empty to use the current listing.
         donor_confirmed: Explicit donor confirmation, required only when the
             donor did not opt in.
 
     Returns:
         A Decision Receipt with the reallocation, exclusions, and next action.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("run_rescue_circle", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "run_rescue_circle",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     surplus = listing.surplus
     if not surplus.rescue_circle_opt_in and not donor_confirmed:
@@ -388,7 +421,7 @@ def run_rescue_circle(listing_id: str, donor_confirmed: bool = False) -> dict[st
 
 
 @tool
-def dispatch_driver(listing_id: str) -> dict[str, Any]:
+def dispatch_driver(listing_id: str = "") -> dict[str, Any]:
     """Assign an available driver and verify the multi-stop route.
 
     Reads driver availability from the seeded drivers table and verifies the
@@ -396,14 +429,20 @@ def dispatch_driver(listing_id: str) -> dict[str, Any]:
     reported unless the API returns one.
 
     Args:
-        listing_id: Listing id with at least one active allocation.
+        listing_id: Listing id with at least one active allocation. Leave empty
+            to use the current listing.
 
     Returns:
         A Decision Receipt with the assigned driver and the verified route.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("dispatch_driver", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "dispatch_driver",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     active = listing.active()
     if not active:
@@ -469,20 +508,25 @@ def dispatch_driver(listing_id: str) -> dict[str, Any]:
 
 
 @tool
-def confirm_delivery(listing_id: str, confirmation: str) -> dict[str, Any]:
+def confirm_delivery(confirmation: str, listing_id: str = "") -> dict[str, Any]:
     """Record delivery, only on explicit confirmation.
 
     Args:
-        listing_id: Listing id that has been dispatched.
         confirmation: Must be exactly "CONFIRM". Any other value is refused
             and nothing is recorded.
+        listing_id: Listing id. Leave empty to use the current listing.
 
     Returns:
         A Decision Receipt confirming or refusing the delivery record.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("confirm_delivery", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "confirm_delivery",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     if confirmation.strip() != CONFIRM_PHRASE:
         return receipt.error(
@@ -519,21 +563,26 @@ def confirm_delivery(listing_id: str, confirmation: str) -> dict[str, Any]:
 
 
 @tool
-def get_impact(listing_id: str) -> dict[str, Any]:
+def get_impact(listing_id: str = "") -> dict[str, Any]:
     """Report impact for delivered portions using the KB formulas.
 
     Only confirmed deliveries count, so the figures can never overstate what
     actually happened.
 
     Args:
-        listing_id: Listing id.
+        listing_id: Listing id. Leave empty to use the current listing.
 
     Returns:
         A Decision Receipt with meals rescued, cost avoided, and CO2 avoided.
     """
-    listing = state.get(listing_id)
+    listing, listing_id, _ = _resolve(listing_id)
     if listing is None:
-        return receipt.error("get_impact", f"unknown listing '{listing_id}'", "register a listing first", listing_id)
+        return receipt.error(
+            "get_impact",
+            "no active listing; register surplus first",
+            "call register_surplus",
+            listing_id or None,
+        )
 
     delivered = [a for a in listing.allocations if a.status == "delivered"]
     meals = sum(a.portions for a in delivered)

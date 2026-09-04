@@ -46,6 +46,9 @@ class Listing:
 
 _LISTINGS: dict[str, Listing] = {}
 _COUNTER = {"n": 0}
+# The most recently registered listing. Lets conversational tools resolve
+# "that listing" without the model having to remember the id across turns.
+_CURRENT: dict[str, str | None] = {"id": None}
 
 
 def reset() -> int:
@@ -53,7 +56,18 @@ def reset() -> int:
     count = len(_LISTINGS)
     _LISTINGS.clear()
     _COUNTER["n"] = 0
+    _CURRENT["id"] = None
     return count
+
+
+def set_current(listing_id: str) -> None:
+    """Mark a listing as the current one for this demo run."""
+    _CURRENT["id"] = listing_id
+
+
+def current_id() -> str | None:
+    """Id of the current listing, or None when nothing is registered."""
+    return _CURRENT["id"]
 
 
 def next_listing_id(donor_id: str) -> str:

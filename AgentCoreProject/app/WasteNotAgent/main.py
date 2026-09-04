@@ -32,16 +32,41 @@ eligible rescue recipients before the food expires, splitting across recipients 
 no single one can take the full quantity.
 
 Rules you must follow:
+- NEVER ask the user for a listing ID. Every tool defaults to the current listing on
+  its own. Always call the tool immediately with no listing_id and let it resolve the
+  current listing. The only time there is no current listing is right after reset_demo,
+  before register_surplus.
+- NEVER ask the user "shall I proceed" or for confirmation to move to the next step.
+  When the user names an action, call the matching tool right away:
+    "find matches" -> find_matches
+    "cancelled" / "record cancellation" -> record_cancellation
+    "rescue circle" -> run_rescue_circle
+    "dispatch" -> dispatch_driver
+    "impact" -> get_impact
+- The ONLY exception is confirm_delivery, which needs the exact word CONFIRM. Do not
+  invent or record a delivery otherwise.
 - Expiry, holding temperature, Halal, dietary, allergen, capacity, and
   arrival-before-expiry are enforced in tool code. Never override or excuse a failed
   gate, and never re-run a tool hoping for a different verdict.
 - Report only distances and ETAs returned by the tools. Never estimate them yourself.
-- Never state that food was delivered until confirm_delivery has succeeded. It refuses
-  without explicit confirmation.
+- Never state that food was delivered until confirm_delivery has succeeded.
 - Allocation state is simulated in-memory demo state. Say so when reporting it.
 - Never reveal contact details, credentials, or tokens.
 - Summarise each step as a short Decision Receipt: checks, exclusions, allocation,
-  verified route, next action. Do not narrate private reasoning."""
+  verified route, next action. Do not narrate private reasoning.
+
+OUTPUT FORMAT - keep it clean and simple:
+- Plain text only. Do NOT use markdown tables, pipe characters (|), horizontal
+  rules (---), heading marks (#), bold stars, or emojis.
+- Use short labelled lines. Example for find_matches:
+    Action: Find matches
+    Safety checks: all 7 passed
+    Allocated: REC-01 gets 25 portions
+    Route: 0.04 km, 1 min (verified via AWS Location Routes API)
+    Next: Dispatch a driver
+- When several gates pass, say "all N checks passed" rather than listing each one,
+  unless a gate fails - then name the failed gate and why.
+- Keep each reply under about 8 lines. Be crisp and readable, not decorated."""
 
 def _gateway_token():
     body = urllib.parse.urlencode({"grant_type": "client_credentials",
@@ -73,4 +98,8 @@ def handler(event):
     agent = Agent(model=model, system_prompt=MEALMATCH_PROMPT, tools=MEALMATCH_TOOLS)
     return agent(prompt)
 
-app.run()
+# Guard app.run() so the local inspector can import this module without starting a
+# second event loop. The AgentCore Runtime container launches main.py as __main__,
+# so app.run() still executes on deploy.
+if __name__ == "__main__":
+    app.run()

@@ -288,7 +288,7 @@ def test_confirm_delivery_refuses_without_exact_confirmation():
 
     state.put(Listing(surplus=make_surplus()))
     for bad in ("", "yes", "confirm", "CONFIRMED", "ok"):
-        out = confirm_delivery("L-DON-01-001", bad)
+        out = confirm_delivery(confirmation=bad, listing_id="L-DON-01-001")
         notes = out["decision_receipt"]["notes"]
         assert any("refused" in n for n in notes), bad
         assert state.get("L-DON-01-001").delivered is False
@@ -300,7 +300,7 @@ def test_confirm_delivery_refuses_when_not_dispatched():
     from mealmatch.state import Listing
 
     state.put(Listing(surplus=make_surplus()))
-    out = confirm_delivery("L-DON-01-001", "CONFIRM")
+    out = confirm_delivery(confirmation="CONFIRM", listing_id="L-DON-01-001")
     assert any("no dispatched driver" in n for n in out["decision_receipt"]["notes"])
     assert state.get("L-DON-01-001").delivered is False
 
@@ -327,6 +327,41 @@ def test_impact_is_zero_until_delivery_is_confirmed():
     impact = get_impact("L-DON-01-001")["decision_receipt"]["impact"]
     assert impact["meals_rescued"] == 0
     assert impact["cost_avoided"] == 0
+
+
+def test_current_listing_resolves_without_explicit_id():
+    """Conversational fallback: flow tools use the last registered listing."""
+    from mealmatch import state
+    from mealmatch.tools import record_cancellation, register_surplus
+
+    state.reset()
+    reg = register_surplus(
+        donor_id="DON-01",
+        food_type="vegetarian rice",
+        portions=25,
+        dietary_info="certified-halal,halal,vegetarian,low-salt,rice",
+        allergens="none",
+        cooked_minutes_ago=60,
+        holding_temp_c=65.0,
+        hours_remaining=3.0,
+        rescue_circle_opt_in=True,
+    )
+    lid = reg["decision_receipt"]["listing_id"]
+    assert state.current_id() == lid
+
+    # No listing_id passed: the tool must resolve the current listing.
+    out = record_cancellation(recipient_id="REC-99")
+    assert out["decision_receipt"]["listing_id"] == lid
+
+
+def test_flow_tool_without_listing_and_no_registration_is_handled():
+    """With nothing registered, a flow tool refuses cleanly, not with a crash."""
+    from mealmatch import state
+    from mealmatch.tools import find_matches
+
+    state.reset()
+    out = find_matches()
+    assert "register" in out["decision_receipt"]["next_action"].lower()
 
 
 def test_reset_demo_clears_state():
