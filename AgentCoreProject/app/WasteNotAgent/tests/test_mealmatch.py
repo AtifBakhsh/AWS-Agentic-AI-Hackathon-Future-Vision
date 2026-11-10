@@ -7,6 +7,9 @@ verified in us-west-2.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from mealmatch.gates import (
@@ -16,6 +19,7 @@ from mealmatch.gates import (
     check_dietary,
     check_halal,
     check_holding_temperature,
+    check_receiving_window,
     declared_allergens,
     evaluate_recipient,
     first_blocking,
@@ -30,6 +34,11 @@ from mealmatch.planner import evaluate_candidates, plan_allocations
 REC_01 = Recipient("REC-01", "Cedar Avenue Shelter", 40, 25, 24.7205, 46.6815, ("halal",), None)
 REC_02 = Recipient("REC-02", "Elderly Home", 20, 15, 24.7150, 46.6700, ("low-salt",), None)
 REC_03 = Recipient("REC-03", "Community Fridge", 15, 10, 24.7300, 46.6900, ("vegetarian",), None)
+_RECEIVING_FROM = datetime.now(timezone.utc) - timedelta(hours=1)
+_RECEIVING_UNTIL = _RECEIVING_FROM + timedelta(days=1)
+REC_01, REC_02, REC_03 = [
+    replace(r, receiving_from=_RECEIVING_FROM, receiving_until=_RECEIVING_UNTIL) for r in (REC_01, REC_02, REC_03)
+]
 ALL_RECIPIENTS = [REC_01, REC_02, REC_03]
 
 # Straight-line km from DON-01 (24.7206, 46.6816); REC-01 is essentially adjacent.
@@ -66,6 +75,7 @@ def make_surplus(**overrides) -> Surplus:
 
 # --- Food categorisation -----------------------------------------------------
 
+
 def test_rice_categorised_as_grain_with_four_hour_window():
     assert categorize_food("vegetarian rice") == "cooked_rice_grain"
 
@@ -76,6 +86,7 @@ def test_chicken_biryani_uses_shorter_poultry_window():
 
 
 # --- Safety rejection --------------------------------------------------------
+
 
 def test_hot_holding_above_60c_passes():
     assert check_holding_temperature(make_surplus()).status == "pass"
@@ -105,6 +116,7 @@ def test_expired_listing_is_rejected():
 
 
 # --- Dietary and Halal rejection --------------------------------------------
+
 
 def test_all_three_seeded_recipients_pass_dietary_for_scenario_food():
     surplus = make_surplus()
@@ -143,6 +155,7 @@ def test_substring_bug_regression_non_halal_is_not_halal():
 
 # --- Allergens ---------------------------------------------------------------
 
+
 def test_declared_no_allergens_passes_when_recipient_allergens_unrecorded():
     assert check_allergens(make_surplus(), REC_01).status == "pass"
 
@@ -167,6 +180,7 @@ def test_recorded_allergen_conflict_is_rejected():
 
 # --- Capacity ----------------------------------------------------------------
 
+
 def test_capacity_rejects_oversized_allocation():
     result = check_capacity(REC_03, 25)  # capacity 15
     assert result.status == "fail"
@@ -182,6 +196,7 @@ def test_capacity_rejects_zero_portions():
 
 
 # --- Arrival before expiry ---------------------------------------------------
+
 
 def test_arrival_within_window_passes():
     assert check_arrival_before_expiry(make_surplus(), 6).status == "pass"
@@ -200,6 +215,7 @@ def test_missing_route_is_unverified_not_assumed():
 
 
 # --- Initial allocation ------------------------------------------------------
+
 
 def test_initial_allocation_gives_all_25_to_rec_01():
     surplus = make_surplus()
@@ -223,12 +239,11 @@ def test_no_allocation_when_every_candidate_is_blocked():
 
 # --- Cancellation split (Rescue Circle) -------------------------------------
 
+
 def test_cancellation_splits_15_and_10_across_rec_02_and_rec_03():
     """REC-01 cancels 25 portions; no single recipient can absorb them."""
     surplus = make_surplus()
-    candidates = evaluate_candidates(
-        surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"})
-    )
+    candidates = evaluate_candidates(surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"}))
     plan = plan_allocations(candidates, 25)
     assert [(p.recipient_id, p.portions) for p in plan] == [("REC-02", 15), ("REC-03", 10)]
     assert sum(p.portions for p in plan) == 25
@@ -236,17 +251,13 @@ def test_cancellation_splits_15_and_10_across_rec_02_and_rec_03():
 
 def test_cancelled_recipient_is_excluded_from_reallocation():
     surplus = make_surplus()
-    candidates = evaluate_candidates(
-        surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"})
-    )
+    candidates = evaluate_candidates(surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"}))
     assert "REC-01" not in {c.recipient.recipient_id for c in candidates}
 
 
 def test_split_never_exceeds_individual_capacity():
     surplus = make_surplus()
-    candidates = evaluate_candidates(
-        surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"})
-    )
+    candidates = evaluate_candidates(surplus, ALL_RECIPIENTS, DISTANCES, ETAS, 25, exclude=frozenset({"REC-01"}))
     by_id = {r.recipient_id: r for r in ALL_RECIPIENTS}
     for entry in plan_allocations(candidates, 25):
         assert entry.portions <= by_id[entry.recipient_id].capacity
@@ -271,6 +282,7 @@ def test_surplus_beyond_total_need_is_left_unallocated():
 
 # --- Confirmation requirements ----------------------------------------------
 
+
 @pytest.fixture(autouse=True)
 def _clean_state():
     """Reset in-memory demo state around each test that touches it."""
@@ -283,8 +295,8 @@ def _clean_state():
 
 def test_confirm_delivery_refuses_without_exact_confirmation():
     from mealmatch import state
-    from mealmatch.tools import confirm_delivery
     from mealmatch.state import Listing
+    from mealmatch.tools import confirm_delivery
 
     state.put(Listing(surplus=make_surplus()))
     for bad in ("", "yes", "confirm", "CONFIRMED", "ok"):
@@ -296,8 +308,8 @@ def test_confirm_delivery_refuses_without_exact_confirmation():
 
 def test_confirm_delivery_refuses_when_not_dispatched():
     from mealmatch import state
-    from mealmatch.tools import confirm_delivery
     from mealmatch.state import Listing
+    from mealmatch.tools import confirm_delivery
 
     state.put(Listing(surplus=make_surplus()))
     out = confirm_delivery(confirmation="CONFIRM", listing_id="L-DON-01-001")
@@ -307,19 +319,21 @@ def test_confirm_delivery_refuses_when_not_dispatched():
 
 def test_rescue_circle_refuses_without_opt_in_or_confirmation():
     from mealmatch import state
-    from mealmatch.tools import run_rescue_circle
     from mealmatch.state import Listing
+    from mealmatch.tools import run_rescue_circle
 
-    state.put(Listing(surplus=make_surplus(rescue_circle_opt_in=False)))
+    listing = Listing(surplus=make_surplus(rescue_circle_opt_in=False))
+    listing.cancellations.append("REC-01")
+    state.put(listing)
     out = run_rescue_circle("L-DON-01-001", donor_confirmed=False)
     assert any("did not opt into" in n for n in out["decision_receipt"]["notes"])
 
 
 def test_impact_is_zero_until_delivery_is_confirmed():
     from mealmatch import state
-    from mealmatch.tools import get_impact
     from mealmatch.models import Allocation
     from mealmatch.state import Listing
+    from mealmatch.tools import get_impact
 
     listing = Listing(surplus=make_surplus())
     listing.allocations.append(Allocation("REC-01", 25))  # allocated, not delivered
@@ -329,12 +343,17 @@ def test_impact_is_zero_until_delivery_is_confirmed():
     assert impact["cost_avoided"] == 0
 
 
-def test_current_listing_resolves_without_explicit_id():
+def test_current_listing_resolves_without_explicit_id(monkeypatch):
     """Conversational fallback: flow tools use the last registered listing."""
-    from mealmatch import state
+    from mealmatch import repository, state
+    from mealmatch.models import Donor
     from mealmatch.tools import record_cancellation, register_surplus
 
     state.reset()
+    monkeypatch.setattr(
+        repository, "load_donors", lambda: {"DON-01": Donor("DON-01", "Demo donor", "restaurant", 24.72, 46.68)}
+    )
+    monkeypatch.setattr(repository, "resolved_table_names", lambda: {})
     reg = register_surplus(
         donor_id="DON-01",
         food_type="vegetarian rice",
@@ -366,10 +385,232 @@ def test_flow_tool_without_listing_and_no_registration_is_handled():
 
 def test_reset_demo_clears_state():
     from mealmatch import state
-    from mealmatch.tools import reset_demo
     from mealmatch.state import Listing
+    from mealmatch.tools import reset_demo
 
     state.put(Listing(surplus=make_surplus()))
     assert len(state.all_listings()) == 1
     reset_demo()
     assert state.all_listings() == []
+
+
+@pytest.mark.parametrize("need,tags", [("gluten-free", ("gluten-free",)), ("diabetic-friendly", ("unsweetened",))])
+def test_positive_dietary_labels_do_not_match_their_own_forbidden_words(need, tags):
+    recipient = replace(REC_01, dietary_needs=(need,))
+    assert check_dietary(make_surplus(food_type="rice", dietary_tags=tags), recipient).status == "pass"
+
+
+def test_ingredient_word_matching_does_not_find_ham_in_shawarma():
+    assert check_halal(make_surplus(food_type="halal chicken shawarma"), REC_01).status == "pass"
+
+
+def test_undeclared_allergens_block_even_when_recipient_restrictions_recorded():
+    recipient = replace(REC_01, allergens=("peanuts",))
+    surplus = replace(make_surplus(), allergens_declared=False)
+    assert check_allergens(surplus, recipient).status == "fail"
+
+
+def test_singular_and_plural_allergens_conflict():
+    recipient = replace(REC_01, allergens=("peanut",))
+    assert check_allergens(make_surplus(allergens="peanuts"), recipient).status == "fail"
+
+
+def test_elapsed_time_expires_registered_listing():
+    surplus = make_surplus(registered_at=datetime.now(timezone.utc) - timedelta(hours=4))
+    assert safe_minutes_remaining(surplus) == 0
+
+
+def test_missing_receiving_hours_block_allocation():
+    recipient = replace(REC_01, receiving_from=None, receiving_until=None)
+    assert check_receiving_window(recipient, 6).status == "unverified"
+
+
+def test_arrival_outside_receiving_hours_blocks_allocation():
+    recipient = replace(REC_01, receiving_until=datetime.now(timezone.utc) + timedelta(minutes=2))
+    assert check_receiving_window(recipient, 6).status == "fail"
+
+
+def test_cancellation_invalidates_existing_dispatch():
+    from mealmatch import state
+    from mealmatch.models import Allocation, RouteLeg
+    from mealmatch.state import Listing
+    from mealmatch.tools import confirm_delivery, record_cancellation
+
+    listing = Listing(
+        surplus=make_surplus(), allocations=[Allocation("REC-01", 25)], driver_id="DRV-01", route=RouteLeg(1.0, 1)
+    )
+    state.put(listing)
+    record_cancellation("REC-01", listing.surplus.listing_id)
+    assert listing.driver_id is None and listing.route is None
+    confirm_delivery("CONFIRM", listing.surplus.listing_id)
+    assert listing.delivered is False
+
+
+def test_matching_cannot_bypass_rescue_circle_consent():
+    from mealmatch import state
+    from mealmatch.state import Listing
+    from mealmatch.tools import find_matches
+
+    listing = Listing(surplus=make_surplus(rescue_circle_opt_in=False), cancellations=["REC-01"])
+    state.put(listing)
+    out = find_matches(listing.surplus.listing_id, allocate=True, donor_confirmed=True)
+    assert "run_rescue_circle" in out["decision_receipt"]["next_action"]
+    assert listing.allocations == []
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("portions", -1),
+        ("portions", True),
+        ("cooked_minutes_ago", -1),
+        ("hours_remaining", float("nan")),
+        ("holding_temp_c", float("inf")),
+        ("rescue_circle_opt_in", "true"),
+    ],
+)
+def test_invalid_registration_is_refused_before_aws_access(field, value):
+    from mealmatch import state
+    from mealmatch.tools import register_surplus
+
+    fields = dict(
+        donor_id="DON-01",
+        food_type="rice",
+        portions=25,
+        dietary_info="halal",
+        allergens="none",
+        cooked_minutes_ago=60,
+        holding_temp_c=65.0,
+        hours_remaining=3.0,
+        rescue_circle_opt_in=True,
+    )
+    fields[field] = value
+    out = register_surplus(**fields)
+    assert "invalid surplus" in out["decision_receipt"]["notes"][0]
+    assert state.all_listings() == []
+
+
+@pytest.fixture
+def workshop(monkeypatch):
+    from mealmatch import repository, routing
+    from mealmatch.models import Donor, Driver, RouteLeg
+
+    monkeypatch.setattr(
+        repository, "load_donors", lambda: {"DON-01": Donor("DON-01", "Demo donor", "restaurant", 24.7206, 46.6816)}
+    )
+    monkeypatch.setattr(repository, "load_recipients", lambda: {r.recipient_id: r for r in ALL_RECIPIENTS})
+    monkeypatch.setattr(repository, "resolved_table_names", lambda: {})
+    monkeypatch.setattr(repository, "available_drivers", lambda: [Driver("DRV-01", "Demo driver", "van", True)])
+    monkeypatch.setattr(routing, "verified_route", lambda *args, **kwargs: RouteLeg(2.0, 6))
+
+
+def test_confirmed_flow_reallocates_then_counts_only_confirmed_deliveries(workshop):
+    from mealmatch import state
+    from mealmatch.tools import (
+        confirm_delivery,
+        dispatch_driver,
+        find_matches,
+        get_impact,
+        record_cancellation,
+        register_surplus,
+        run_rescue_circle,
+    )
+
+    register_surplus("DON-01", "vegetarian rice", 25, "certified-halal,vegetarian,low-salt", "none", 60, 65, 3, True)
+    preview = find_matches()["decision_receipt"]
+    assert len(preview["allocation"]) == 1
+    listing = state.get(state.current_id())
+    assert listing.allocations == []
+    find_matches(allocate=True, donor_confirmed=True)
+    assert [(a.recipient_id, a.portions) for a in listing.active()] == [("REC-01", 25)]
+    dispatch_driver()
+    assert listing.driver_id == "DRV-01"
+    record_cancellation("REC-01")
+    run_rescue_circle()
+    assert [(a.recipient_id, a.portions) for a in listing.active()] == [("REC-02", 15), ("REC-03", 10)]
+    confirm_delivery("CONFIRM")
+    assert listing.delivered is False  # the reallocated stops require a fresh route
+    dispatch_driver()
+    assert get_impact()["decision_receipt"]["impact"]["meals_rescued"] == 0
+    confirm_delivery("CONFIRM")
+    assert get_impact()["decision_receipt"]["impact"]["meals_rescued"] == 25
+    assert get_impact()["decision_receipt"]["impact"]["cost_avoided"] == 75
+
+
+def test_multiple_listings_share_recorded_recipient_need(workshop):
+    from mealmatch import state
+    from mealmatch.state import Listing
+    from mealmatch.tools import find_matches
+
+    for number in (1, 2):
+        listing = Listing(make_surplus(listing_id=f"L-{number}"))
+        state.put(listing)
+        find_matches(f"L-{number}", allocate=True, donor_confirmed=True)
+    allocations = [a for listing in state.all_listings() for a in listing.active()]
+    assert sum(a.portions for a in allocations if a.recipient_id == "REC-01") == 25
+    assert sum(a.portions for a in allocations) == 50
+
+
+def test_initial_allocation_requires_explicit_consent(workshop):
+    from mealmatch import state
+    from mealmatch.state import Listing
+    from mealmatch.tools import find_matches
+
+    listing = Listing(make_surplus())
+    state.put(listing)
+    find_matches(listing.surplus.listing_id, allocate=True)
+    assert listing.allocations == []
+
+
+@pytest.mark.parametrize("description", ["not halal rice", "non halal rice", "non-halal rice"])
+def test_negated_halal_labels_never_satisfy_certification(description):
+    assert check_halal(make_surplus(food_type=description), REC_01).blocking
+
+
+def test_negated_vegetarian_label_does_not_satisfy_requirement():
+    assert check_dietary(make_surplus(food_type="not vegetarian rice"), REC_03).blocking
+
+
+def test_string_donor_confirmation_is_not_explicit_consent(workshop):
+    from mealmatch import state
+    from mealmatch.state import Listing
+    from mealmatch.tools import find_matches
+
+    listing = Listing(make_surplus())
+    state.put(listing)
+    find_matches(listing.surplus.listing_id, allocate=True, donor_confirmed="false")
+    assert listing.allocations == []
+
+
+def test_dispatch_requires_consent_without_opt_in(workshop):
+    from mealmatch import state
+    from mealmatch.models import Allocation
+    from mealmatch.state import Listing
+    from mealmatch.tools import dispatch_driver
+
+    listing = Listing(make_surplus(rescue_circle_opt_in=False), allocations=[Allocation("REC-01", 25)])
+    state.put(listing)
+    dispatch_driver(listing.surplus.listing_id)
+    assert listing.driver_id is None
+    dispatch_driver(listing.surplus.listing_id, donor_confirmed=True)
+    assert listing.driver_id == "DRV-01"
+
+
+def test_dispatch_checks_each_stop_arrival_instead_of_total_route_eta(workshop, monkeypatch):
+    from mealmatch import repository, routing, state
+    from mealmatch.models import Allocation, RouteLeg
+    from mealmatch.state import Listing
+    from mealmatch.tools import dispatch_driver
+
+    # First recipient opens in ten minutes. A twenty-minute total route must
+    # not disguise that the driver reaches the first stop in five minutes.
+    first = replace(REC_01, receiving_from=datetime.now(timezone.utc) + timedelta(minutes=10))
+    monkeypatch.setattr(repository, "load_recipients", lambda: {first.recipient_id: first, REC_02.recipient_id: REC_02})
+    monkeypatch.setattr(
+        routing, "verified_route", lambda *args, **kwargs: RouteLeg(2.0, 20 if kwargs.get("waypoints") else 5)
+    )
+    listing = Listing(make_surplus(), allocations=[Allocation("REC-01", 15), Allocation("REC-02", 10)])
+    state.put(listing)
+    result = dispatch_driver(listing.surplus.listing_id)["decision_receipt"]
+    assert listing.driver_id is None
+    assert any(g["gate"] == "receiving_window" and g["result"] == "fail" for g in result["checks"])

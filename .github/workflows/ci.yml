@@ -1,0 +1,67 @@
+name: Checks
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Offline scenario
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python demo/scenario.py
+      - run: python -m unittest discover -s demo -p 'test_*.py'
+      - run: bash -n setup.sh
+
+  python:
+    name: Agent tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AgentCoreProject/app/WasteNotAgent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: AgentCoreProject/app/WasteNotAgent/uv.lock
+      - run: uv sync --frozen --group dev
+      - run: uv run pytest tests
+      - name: Lint agent and offline scenario
+        run: uv run ruff check main.py model/load.py scenario_check.py mealmatch tests ../../../demo
+      - name: Compile Python source
+        run: uv run python -m compileall -q main.py mealmatch
+
+  infrastructure:
+    name: CDK build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: AgentCoreProject/agentcore/cdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: AgentCoreProject/agentcore/cdk/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --runInBand

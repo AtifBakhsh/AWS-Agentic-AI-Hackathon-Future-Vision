@@ -2,13 +2,17 @@
 
 Every rule here is enforced in Python and returns a structured ``GateResult``.
 Nothing in this module consults a model, and no gate can be waived by prompt
-text. All functions are pure so they can be tested without AWS access.
+text. Deadline checks use the UTC clock; no function requires AWS access.
 
 Gate order matters for the Decision Receipt but not for correctness: an
 allocation is permitted only when every gate returns ``pass``.
 """
 
 from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timedelta, timezone
 
 from .kb_rules import (
     COMMON_ALLERGENS,
@@ -26,6 +30,22 @@ def _normalise(tokens: tuple[str, ...]) -> set[str]:
     return {t.strip().lower() for t in tokens if t and t.strip()}
 
 
+def _contains_token(token: str, phrase: str) -> bool:
+    """Match ingredient words without finding ham in shawarma or rum in crumbs."""
+    return re.search(r"(?<![a-z])" + re.escape(phrase) + r"(?![a-z])", token) is not None
+
+
+def _forbidden_hits(food_tokens: set[str], need: str) -> list[str]:
+    # A positive label such as gluten-free must not match its own forbidden
+    # ingredient; the same ingredient in a separate token still blocks it.
+    satisfying = SATISFYING_TOKENS[need]
+    return sorted(
+        forbidden
+        for forbidden in FORBIDDEN_TOKENS[need]
+        if any(_contains_token(token, forbidden) for token in food_tokens if token not in satisfying)
+    )
+
+
 def check_holding_temperature(surplus: Surplus) -> GateResult:
     """Reject food held inside the 5-60 C danger zone beyond its safe window.
 
@@ -34,6 +54,8 @@ def check_holding_temperature(surplus: Surplus) -> GateResult:
     was cooked.
     """
     temp = surplus.holding_temp_c
+    if not math.isfinite(temp) or surplus.cooked_minutes_ago < 0:
+        return GateResult("holding_temperature", "fail", "invalid temperature or cooking age")
     if temp >= DANGER_ZONE_MAX_C:
         return GateResult(
             "holding_temperature",
@@ -66,10 +88,7 @@ def check_holding_temperature(surplus: Surplus) -> GateResult:
     return GateResult(
         "holding_temperature",
         "pass",
-        (
-            f"held at {temp:.0f}C in danger zone for {surplus.cooked_minutes_ago} min "
-            f"of a {window} min window"
-        ),
+        (f"held at {temp:.0f}C in danger zone for {surplus.cooked_minutes_ago} min of a {window} min window"),
     )
 
 
@@ -79,14 +98,21 @@ def safe_minutes_remaining(surplus: Surplus) -> int:
     Danger-zone time already elapsed is subtracted from the KB window. The
     donor's own stated remaining time is also respected, whichever is lower.
     """
-    donor_minutes = int(surplus.hours_remaining * 60)
+    elapsed = 0.0
+    if surplus.registered_at is not None:
+        if surplus.registered_at.tzinfo is None:
+            return 0
+        elapsed = max(0.0, (datetime.now(timezone.utc) - surplus.registered_at).total_seconds() / 60)
+    if not math.isfinite(surplus.hours_remaining) or not math.isfinite(surplus.holding_temp_c):
+        return 0
+    donor_minutes = max(0, surplus.hours_remaining * 60 - elapsed)
     window = ROOM_TEMP_WINDOW_MINUTES.get(surplus.category)
     if window is None:
-        return max(0, donor_minutes)
+        return max(0, math.floor(donor_minutes))
 
     in_danger_zone = DANGER_ZONE_MIN_C < surplus.holding_temp_c < DANGER_ZONE_MAX_C
-    elapsed = surplus.cooked_minutes_ago if in_danger_zone else 0
-    return max(0, min(donor_minutes, window - elapsed))
+    danger_elapsed = surplus.cooked_minutes_ago + elapsed if in_danger_zone else 0
+    return max(0, math.floor(min(donor_minutes, window - danger_elapsed)))
 
 
 def check_expiry(surplus: Surplus) -> GateResult:
@@ -112,18 +138,16 @@ def check_dietary(surplus: Surplus, recipient: Recipient) -> GateResult:
         forbidden = FORBIDDEN_TOKENS.get(need)
         satisfying = SATISFYING_TOKENS.get(need)
         if forbidden is None:
-            return GateResult(
-                "dietary", "fail", f"unknown dietary need '{need}'; failing closed"
-            )
+            return GateResult("dietary", "fail", f"unknown dietary need '{need}'; failing closed")
 
-        hit = sorted(t for t in forbidden if any(t in token for token in food_tokens))
+        if any(re.search(r"\b(?:non[- ]?|not\s+)" + re.escape(need) + r"\b", token) for token in food_tokens):
+            return GateResult("dietary", "fail", f"food explicitly negates '{need}'")
+        hit = _forbidden_hits(food_tokens, need)
         if hit:
-            return GateResult(
-                "dietary", "fail", f"food violates '{need}' (contains {', '.join(hit)})"
-            )
+            return GateResult("dietary", "fail", f"food violates '{need}' (contains {', '.join(hit)})")
 
         assert satisfying is not None  # every forbidden key has a satisfying key
-        if not any(t in token for t in satisfying for token in food_tokens):
+        if not any(t == token or _contains_token(token, t) for t in satisfying for token in food_tokens):
             return GateResult(
                 "dietary",
                 "fail",
@@ -140,15 +164,14 @@ def check_halal(surplus: Surplus, recipient: Recipient) -> GateResult:
     even when the recipient does not record it as a dietary need.
     """
     food_tokens = _normalise(surplus.dietary_tags) | {surplus.food_type.strip().lower()}
-    forbidden = FORBIDDEN_TOKENS["halal"]
-    hit = sorted(t for t in forbidden if any(t in token for token in food_tokens))
+    if any(re.search(r"\b(?:non[- ]?|not\s+)halal\b", token) for token in food_tokens):
+        return GateResult("halal", "fail", "food explicitly declared non-halal")
+    hit = _forbidden_hits(food_tokens, "halal")
     if hit:
         return GateResult("halal", "fail", f"food contains non-halal items: {', '.join(hit)}")
 
     requires_halal = "halal" in _normalise(recipient.dietary_needs)
-    satisfied = any(
-        t in token for t in SATISFYING_TOKENS["halal"] for token in food_tokens
-    )
+    satisfied = any(_contains_token(token, t) for t in SATISFYING_TOKENS["halal"] for token in food_tokens)
     if requires_halal and not satisfied:
         return GateResult("halal", "fail", "recipient requires halal; food is not certified")
     if satisfied:
@@ -164,7 +187,10 @@ def check_allergens(surplus: Surplus, recipient: Recipient) -> GateResult:
     unrecorded allergens combined with a food that declares allergens is
     treated as a conflict.
     """
-    food_allergens = _normalise(surplus.allergens)
+    if not surplus.allergens_declared:
+        return GateResult("allergens", "fail", "food allergen information not declared; failing closed")
+    aliases = {"peanut": "peanuts", "egg": "eggs", "nut": "nuts"}
+    food_allergens = {aliases.get(a, a) for a in _normalise(surplus.allergens)}
     if recipient.allergens is None:
         if food_allergens:
             return GateResult(
@@ -187,7 +213,8 @@ def check_allergens(surplus: Surplus, recipient: Recipient) -> GateResult:
             "food declares no common allergens; recipient allergens not recorded",
         )
 
-    conflicts = sorted(food_allergens & _normalise(recipient.allergens))
+    recipient_allergens = {aliases.get(a, a) for a in _normalise(recipient.allergens)}
+    conflicts = sorted(food_allergens & recipient_allergens)
     if conflicts:
         return GateResult("allergens", "fail", f"allergen conflict: {', '.join(conflicts)}")
     return GateResult("allergens", "pass", "no recorded allergen conflict")
@@ -203,9 +230,7 @@ def check_capacity(recipient: Recipient, portions: int) -> GateResult:
             "fail",
             f"{portions} portions exceeds capacity {recipient.capacity}",
         )
-    return GateResult(
-        "capacity", "pass", f"{portions} portions within capacity {recipient.capacity}"
-    )
+    return GateResult("capacity", "pass", f"{portions} portions within capacity {recipient.capacity}")
 
 
 def check_arrival_before_expiry(surplus: Surplus, eta_minutes: int | None) -> GateResult:
@@ -215,6 +240,8 @@ def check_arrival_before_expiry(surplus: Surplus, eta_minutes: int | None) -> Ga
     means no verified route was obtained, which is reported as ``unverified``
     and blocks allocation rather than assuming a travel time.
     """
+    if eta_minutes is not None and (not math.isfinite(eta_minutes) or eta_minutes < 0):
+        return GateResult("arrival_before_expiry", "fail", "verified ETA must be finite and non-negative")
     if eta_minutes is None:
         return GateResult(
             "arrival_before_expiry",
@@ -235,6 +262,21 @@ def check_arrival_before_expiry(surplus: Surplus, eta_minutes: int | None) -> Ga
     )
 
 
+def check_receiving_window(recipient: Recipient, eta_minutes: int | None) -> GateResult:
+    """Require an explicitly recorded, timezone-aware receiving window."""
+    start, end = recipient.receiving_from, recipient.receiving_until
+    if start is None or end is None or start.tzinfo is None or end.tzinfo is None:
+        return GateResult("receiving_window", "unverified", "timezone-aware receiving hours not recorded")
+    if eta_minutes is None:
+        return GateResult("receiving_window", "unverified", "no verified ETA for receiving window")
+    if not math.isfinite(eta_minutes) or eta_minutes < 0 or end <= start:
+        return GateResult("receiving_window", "fail", "invalid ETA or receiving window")
+    arrival = datetime.now(timezone.utc) + timedelta(minutes=eta_minutes)
+    if not start <= arrival < end:
+        return GateResult("receiving_window", "fail", "arrival falls outside the recorded receiving window")
+    return GateResult("receiving_window", "pass", "arrival falls within the recorded receiving window")
+
+
 def evaluate_recipient(
     surplus: Surplus,
     recipient: Recipient,
@@ -250,6 +292,7 @@ def evaluate_recipient(
         check_allergens(surplus, recipient),
         check_capacity(recipient, portions),
         check_arrival_before_expiry(surplus, eta_minutes),
+        check_receiving_window(recipient, eta_minutes),
     ]
 
 
@@ -269,9 +312,7 @@ def declared_allergens(raw: str) -> tuple[tuple[str, ...], bool]:
         return (), False
     if text in {"none", "no", "nil", "no allergens", "none declared"}:
         return (), True
-    parsed = tuple(
-        part.strip() for part in text.replace(";", ",").split(",") if part.strip()
-    )
+    parsed = tuple(part.strip() for part in text.replace(";", ",").split(",") if part.strip())
     return parsed, True
 
 

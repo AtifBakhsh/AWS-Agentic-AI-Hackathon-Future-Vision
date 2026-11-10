@@ -59,9 +59,7 @@ def evaluate_candidates(
         portions = intended_portions(recipient, remaining)
         # Evaluate at least one portion so capacity/dietary reasons stay meaningful
         # when stock is already exhausted.
-        gates = evaluate_recipient(
-            surplus, recipient, portions or 1, etas.get(recipient.recipient_id)
-        )
+        gates = evaluate_recipient(surplus, recipient, portions or 1, etas.get(recipient.recipient_id))
         blocking = first_blocking(gates)
         candidates.append(
             Candidate(
@@ -76,9 +74,9 @@ def evaluate_candidates(
 
     candidates.sort(
         key=lambda c: (
-            not c.eligible,          # eligible first
-            c.straight_line_km,      # then nearest
-            -c.recipient.need,       # then greatest need
+            not c.eligible,  # eligible first
+            c.straight_line_km,  # then nearest
+            -c.recipient.need,  # then greatest need
             c.recipient.recipient_id,  # stable tiebreak
         )
     )
@@ -98,9 +96,7 @@ def plan_allocations(candidates: list[Candidate], available: int) -> list[Planne
             break
         if not candidate.eligible:
             continue
-        share = min(
-            remaining, candidate.recipient.need, candidate.recipient.capacity
-        )
+        share = min(remaining, candidate.recipient.need, candidate.recipient.capacity)
         if share <= 0:
             continue
         plan.append(PlannedAllocation(candidate.recipient.recipient_id, share))

@@ -1,108 +1,107 @@
-# AgentCore Project
+# MealMatch · AgentCore project
 
-This project was created with the [AgentCore CLI](https://github.com/aws/agentcore-cli).
+This directory contains the Strands application, the legacy WasteNot gateway adapter, and
+the declarative AgentCore deployment configuration. Start with the
+[repository overview](../README.md) for the product and offline scenario.
 
-## Project Structure
+## Local setup
 
-```
-my-project/
-├── AGENTS.md               # AI coding assistant context
-├── agentcore/
-│   ├── agentcore.json      # Project config (agents, memories, credentials, gateways, evaluators)
-│   ├── aws-targets.json    # Deployment targets (account + region)
-│   ├── .env.local          # Secrets — API keys (gitignored)
-│   ├── .llm-context/       # TypeScript type definitions for AI assistants
-│   │   ├── agentcore.ts    # AgentCoreProjectSpec types
-│   │   └── aws-targets.ts  # Deployment target types
-│   └── cdk/                # CDK infrastructure (@aws/agentcore-cdk)
-├── app/                    # Agent application code
-└── evaluators/             # Custom evaluator code (if any)
-```
-
-## Getting Started
-
-### Prerequisites
-
-- **Node.js** 20.x or later
-- **Python 3.10+** and **uv** for Python agents ([install uv](https://docs.astral.sh/uv/getting-started/installation/))
-- **AWS credentials** configured (`aws configure` or environment variables)
-- **Docker** (only for Container build agents)
-
-### Development
-
-Run your agent locally:
+Requirements: Python 3.10+ and [uv](https://docs.astral.sh/uv/). From the repository root:
 
 ```bash
-agentcore dev
+bash setup.sh
+cd AgentCoreProject/app/WasteNotAgent
+uv run pytest tests
 ```
 
-### Validate Invocation Input
+The setup script prepares the Python environment and a local deployment configuration
+from the checked-in example. It preserves existing application code and configuration.
+Default setup does not create AWS resources or deploy anything.
 
-Validate runtime invocation payloads before forwarding them to an agent framework. Keep user prompts typed as strings
-and pass only prompt text to the agent.
-
-### Deployment
-
-Deploy to AWS:
+The offline scenario needs no package installation:
 
 ```bash
-agentcore deploy
+# Run from the repository root.
+python3 demo/scenario.py
 ```
 
-## Commands
+## Application structure
 
-| Command | Description |
+| Path | Responsibility |
 | --- | --- |
-| `agentcore create` | Create a new AgentCore project |
-| `agentcore add` | Add resources (agent, memory, credential, gateway, evaluator, policy) |
-| `agentcore remove` | Remove resources |
-| `agentcore dev` | Run agent locally with hot-reload |
-| `agentcore deploy` | Deploy to AWS via CDK |
-| `agentcore status` | Show deployment status |
-| `agentcore invoke` | Invoke agent (local or deployed) |
-| `agentcore logs` | View agent logs |
-| `agentcore traces` | View agent traces |
-| `agentcore eval` | Run evaluations |
-| `agentcore package` | Package agent artifacts |
-| `agentcore validate` | Validate configuration |
-| `agentcore pause` | Pause a deployed agent |
-| `agentcore resume` | Resume a paused agent |
-| `agentcore fetch` | Fetch remote resource definitions |
-| `agentcore import` | Import existing resources |
-| `agentcore update` | Check for CLI updates |
+| `app/WasteNotAgent/main.py` | Validate incoming prompts and invoke the Strands agent. |
+| `app/WasteNotAgent/mealmatch/gates.py` | Deterministic food, recipient, and route checks. |
+| `app/WasteNotAgent/mealmatch/planner.py` | Rank eligible recipients and split portions. |
+| `app/WasteNotAgent/mealmatch/tools.py` | Registration, matching, cancellation, rescue, dispatch, delivery, and impact. |
+| `app/WasteNotAgent/mealmatch/repository.py` | Read workshop data using SSM-discovered DynamoDB tables. |
+| `app/WasteNotAgent/mealmatch/routing.py` | Obtain route evidence from Amazon Location Routes. |
+| `app/WasteNotAgent/mealmatch/receipt.py` | Return structured action results without contact information. |
+| `agentcore/` | Deployment example, target configuration, and schema references. |
+| `lambda_functions/wastenot/` | Legacy adapter, disabled in favor of the safe runtime tools. |
 
-## Configuration
+## AWS prerequisites
 
-Edit the JSON files in `agentcore/` to configure your project. See `agentcore/.llm-context/` for type definitions and validation constraints.
+The AWS-backed agent requires credentials, a permitted Bedrock model, the AgentCore
+CLI, and existing workshop resources in **`us-west-2`**. This repository does not
+provision the seeded DynamoDB tables.
 
-The project uses a **flat resource model** — agents, memories, credentials, gateways, evaluators, and policies are top-level arrays in `agentcore.json`. Resources are independent; agents discover memories and credentials at runtime via environment variables or SDK calls.
+Resource discovery expects these SSM parameters:
 
-## Resources
-
-| Resource | Purpose |
+| Parameter | Value |
 | --- | --- |
-| Agent (runtime) | HTTP, MCP, or A2A agent deployed to AgentCore Runtime |
-| Memory | Persistent context storage with configurable strategies |
-| Credential | API key or OAuth credential providers |
-| Gateway | MCP gateway that routes tool calls to targets |
-| Gateway Target | Tool implementation (Lambda, MCP server, OpenAPI, Smithy, API Gateway) |
-| Evaluator | Custom LLM-as-a-Judge or code-based evaluation |
-| Online Eval Config | Continuous evaluation pipeline for deployed agents |
-| Policy | Cedar authorization policies for gateway tools |
+| `/app/workshop/wastenot/donors-table` | Existing donor table name. |
+| `/app/workshop/wastenot/recipients-table` | Existing recipient table name. |
+| `/app/workshop/wastenot/drivers-table` | Existing driver table name. |
 
-### Agent Types
+Use the configured AWS identity to verify access before invoking the live scenario:
 
-- **Template agents**: Created from framework templates (Strands, LangChain/LangGraph, GoogleADK, OpenAI Agents, Autogen)
-- **BYO agents**: Bring your own code with `agentcore add agent --type byo`
-- **Import agents**: Import existing Bedrock agents with `agentcore import`
+```bash
+aws sts get-caller-identity --region us-west-2 --no-cli-pager
+```
 
-### Build Types
+The agent identity needs read access to the relevant SSM parameters and DynamoDB
+tables, permission to calculate routes, and Bedrock model invocation permission.
+Use permissions scoped to the existing resources. The included IAM policy template
+must be reviewed and narrowed to the verified table resources in your account.
 
-- **CodeZip**: Python source packaged as a zip and deployed directly to AgentCore Runtime
-- **Container**: Docker image built via CodeBuild (ARM64), pushed to ECR, and deployed to AgentCore Runtime
+Recipient rows need `receiving_from` and `receiving_until` as timezone-aware ISO 8601
+timestamps. Missing or invalid values remain unverified and block matching; the
+original workshop rows may need this data added through an authorised operational
+process. The repository does not silently populate or write these fields.
 
-## Documentation
+## Configuration and deployment
 
-- [AgentCore CLI](https://github.com/aws/agentcore-cli)
-- [AgentCore CDK Constructs](https://github.com/aws/agentcore-l3-cdk-constructs)
-- [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/)
+`agentcore/agentcore.json` is a local, ignored file because deployment configuration
+can contain credentials. `agentcore/agentcore.example.json` is the checked-in starting
+point. Review the configuration and target account before deployment.
+
+```bash
+# Run from the repository root, after installing the AgentCore CLI.
+bash setup.sh --validate
+
+# Explicitly deploy the reviewed configuration to AWS.
+bash setup.sh --deploy
+```
+
+Run `agentcore status` and `agentcore logs` from this directory to inspect a deployment.
+Successful local tests do not establish that an AWS account has the required
+resources, permissions, model access, or deployment quota.
+
+The JSON schema is authoritative. Follow [AGENTS.md](AGENTS.md) and the type definitions
+in `agentcore/.llm-context/` when editing deployment configuration. Resource names are
+identities: changing a resource name can replace a deployed resource.
+
+## Tests and the AWS scenario
+
+```bash
+cd app/WasteNotAgent
+uv run pytest tests
+```
+
+Tests use deterministic inputs and mocked infrastructure. The separate
+`uv run python scenario_check.py --live` exercises AWS-backed reads and route calls and
+requires the prerequisites above. It does not invoke a language model. Route API calls
+can incur AWS charges; allocation records remain in process memory.
+
+See [the runtime guide](app/WasteNotAgent/README.md) for tool behavior and
+[architecture](../docs/architecture.md) for prototype boundaries.

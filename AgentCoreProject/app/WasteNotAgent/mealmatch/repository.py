@@ -9,6 +9,7 @@ reach tool output or logs.
 from __future__ import annotations
 
 import functools
+from datetime import datetime
 
 import boto3
 
@@ -39,21 +40,36 @@ def _param(name: str) -> str:
 
 def _scan(table_name: str) -> list[dict]:
     """Scan a table and return raw items."""
-    return _ddb().Table(table_name).scan().get("Items", [])
+    table = _ddb().Table(table_name)
+    response = table.scan()
+    items = response.get("Items", [])
+    while response.get("LastEvaluatedKey"):
+        response = table.scan(ExclusiveStartKey=response["LastEvaluatedKey"])
+        items.extend(response.get("Items", []))
+    return items
 
 
 def _tags(raw: object) -> tuple[str, ...]:
     """Split a comma or space separated attribute into normalised tokens."""
     if raw is None:
         return ()
+    if isinstance(raw, (list, tuple, set)):
+        return tuple(str(tag).strip().lower() for tag in raw if str(tag).strip())
     text = str(raw).strip().lower()
     if not text:
         return ()
-    return tuple(
-        part.strip()
-        for part in text.replace(";", ",").replace(" ", ",").split(",")
-        if part.strip()
-    )
+    return tuple(part.strip() for part in text.replace(";", ",").replace(" ", ",").split(",") if part.strip())
+
+
+def _timestamp(raw: object) -> datetime | None:
+    """Missing or invalid receiving timestamps stay unverified at the gate."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else None
 
 
 def load_donors() -> dict[str, Donor]:
@@ -88,6 +104,8 @@ def load_recipients() -> dict[str, Recipient]:
             longitude=float(item["longitude"]),
             dietary_needs=_tags(item.get("dietary_needs")),
             allergens=_tags(raw_allergens) if raw_allergens is not None else None,
+            receiving_from=_timestamp(item.get("receiving_from")),
+            receiving_until=_timestamp(item.get("receiving_until")),
         )
     return recipients
 

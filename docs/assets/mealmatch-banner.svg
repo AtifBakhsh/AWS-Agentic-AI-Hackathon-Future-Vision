@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="460" viewBox="0 0 1280 460" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">MealMatch — Good food. A second chance.</title>
+  <desc id="desc">An agentic food-rescue prototype built on Amazon Bedrock AgentCore and Strands Agents. Rescue Circle finds another eligible recipient when an allocation is cancelled.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" stroke="#B8D2B6" stroke-opacity=".045"/></pattern>
+    <linearGradient id="wash" x1="850" y1="0" x2="1280" y2="460" gradientUnits="userSpaceOnUse"><stop stop-color="#254C3D"/><stop offset="1" stop-color="#122B24"/></linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1L8 5L1 9" stroke="#D7F298" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <rect width="1280" height="460" rx="24" fill="#142F26"/>
+  <path d="M790 0H1256C1269 0 1280 11 1280 24V436C1280 449 1269 460 1256 460H790V0Z" fill="url(#wash)"/>
+  <rect width="1280" height="460" rx="24" fill="url(#grid)"/>
+  <path d="M52 48H82C81 60 77 67 67 67S53 60 52 48Z" fill="#D7F298"/>
+  <path d="M66 45C61 42 58 38 59 33C66 33 70 37 70 42M69 45C70 38 75 34 81 34C80 41 76 45 69 45Z" fill="#D7F298"/>
+  <text x="96" y="59" fill="#FAFCF5" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" letter-spacing="-.6">MealMatch</text>
+  <text x="1224" y="54" text-anchor="end" fill="#A9C5B5" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="600" letter-spacing="1.8">AWS AGENTIC AI HACKATHON</text>
+  <text x="52" y="163" fill="#A9C5B5" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600" letter-spacing="2.5">LESS WASTE. MORE POSSIBILITY.</text>
+  <text x="48" y="246" fill="#FAFCF5" font-family="Georgia, 'Times New Roman', serif" font-size="80" letter-spacing="-3">Good food.</text>
+  <text x="48" y="329" fill="#D7F298" font-family="Georgia, 'Times New Roman', serif" font-size="80" letter-spacing="-3">A second chance.</text>
+  <text x="53" y="369" fill="#B8D0C2" font-family="Arial, Helvetica, sans-serif" font-size="18">Agentic food rescue. Deterministic rules. Visible decisions.</text>
+  <path d="M53 402H724" stroke="#42604E"/>
+  <text x="53" y="430" fill="#C7D8CD" font-family="Arial, Helvetica, sans-serif" font-size="12">Amazon Bedrock AgentCore</text>
+  <circle cx="234" cy="426" r="2" fill="#6C957A"/>
+  <text x="249" y="430" fill="#C7D8CD" font-family="Arial, Helvetica, sans-serif" font-size="12">Strands Agents</text>
+  <circle cx="352" cy="426" r="2" fill="#6C957A"/>
+  <text x="367" y="430" fill="#C7D8CD" font-family="Arial, Helvetica, sans-serif" font-size="12">Riyadh-focused prototype</text>
+  <circle cx="1032" cy="249" r="112" fill="#284D39" stroke="#466B4E"/>
+  <circle cx="1032" cy="249" r="92" stroke="#5C7F55" stroke-dasharray="2 7"/>
+  <path d="M907 212A132 132 0 0 1 1119 149" stroke="#D7F298" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>
+  <path d="M1157 286A132 132 0 0 1 945 349" stroke="#D7F298" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>
+  <path d="M977 248H1087C1083 286 1065 306 1032 306C999 306 981 286 977 248Z" fill="#D7F298"/>
+  <path d="M971 247H1093" stroke="#D7F298" stroke-width="7" stroke-linecap="round"/>
+  <path d="M1028 230C1000 227 990 209 994 190C1016 192 1030 206 1028 230Z" fill="#9FBE6E"/>
+  <path d="M1034 232C1032 204 1048 183 1074 181C1074 207 1060 227 1034 232Z" fill="#D7F298"/>
+  <path d="M1031 240L1031 225" stroke="#D7F298" stroke-width="4" stroke-linecap="round"/>
+  <rect x="838" y="101" width="156" height="43" rx="21.5" fill="#284B39" stroke="#5A7955"/>
+  <circle cx="859" cy="123" r="4" fill="#EDBF82"/>
+  <text x="874" y="127" fill="#F4F6E9" font-family="Arial, Helvetica, sans-serif" font-size="12">Surplus to share</text>
+  <rect x="1057" y="343" width="171" height="43" rx="21.5" fill="#D7F298"/>
+  <text x="1076" y="370" fill="#233D2E" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="700">Another eligible match</text>
+  <text x="1032" y="417" text-anchor="middle" fill="#AAC7B2" font-family="Arial, Helvetica, sans-serif" font-size="11" letter-spacing="2.3">THE RESCUE CIRCLE</text>
+</svg>

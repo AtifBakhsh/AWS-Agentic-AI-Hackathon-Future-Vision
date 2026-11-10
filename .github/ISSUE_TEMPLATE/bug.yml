@@ -1,0 +1,33 @@
+name: Bug report
+description: Report unexpected behavior in the demo, agent, or setup.
+title: "[Bug]: "
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Offline scenario
+        - MealMatch tools or safety gates
+        - AgentCore runtime or gateway
+        - Setup or documentation
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command or action and minimal simulated input. Remove credentials and personal data.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and relevant package versions.

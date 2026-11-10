@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ResolveWorkshopTableNames",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:us-west-2:*:parameter/app/workshop/wastenot/*"
+    },
+    {
+      "Sid": "ReadExistingWorkshopTables",
+      "Effect": "Allow",
+      "Action": "dynamodb:Scan",
+      "Resource": "arn:aws:dynamodb:us-west-2:*:table/*"
+    },
+    {
+      "Sid": "VerifyRoutes",
+      "Effect": "Allow",
+      "Action": "geo-routes:CalculateRoutes",
+      "Resource": "*"
+    }
+  ]
+}

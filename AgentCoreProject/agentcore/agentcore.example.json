@@ -1,0 +1,37 @@
+{
+  "name": "AgentCoreProject",
+  "version": 1,
+  "managedBy": "CDK",
+  "tags": {
+    "project": "MealMatch",
+    "environment": "hackathon-prototype"
+  },
+  "runtimes": [
+    {
+      "name": "WasteNotAgent",
+      "description": "MealMatch Rescue Circle prototype with deterministic local tools",
+      "build": "CodeZip",
+      "entrypoint": "main.py",
+      "codeLocation": "app/WasteNotAgent/",
+      "runtimeVersion": "PYTHON_3_12",
+      "networkMode": "PUBLIC",
+      "protocol": "HTTP",
+      "envVars": [
+        {"name": "MEALMATCH_TOOL_MODE", "value": "local"}
+      ],
+      "additionalPolicies": ["iam-policy.json"]
+    }
+  ],
+  "memories": [],
+  "knowledgeBases": [],
+  "credentials": [],
+  "evaluators": [],
+  "onlineEvalConfigs": [],
+  "agentCoreGateways": [],
+  "policyEngines": [],
+  "configBundles": [],
+  "abTests": [],
+  "harnesses": [],
+  "datasets": [],
+  "payments": []
+}

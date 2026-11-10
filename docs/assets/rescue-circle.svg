@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">The Rescue Circle worked example</title>
+  <desc id="desc">A simulated 25-portion allocation is cancelled. The real MealMatch planner proposes 15 portions for community kitchen B and 10 for community fridge C after checking every rule. This is an illustrative example, not a recorded delivery.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1L8 5L1 9" stroke="#63766A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+  <rect width="1280" height="480" rx="22" fill="#F5F5EE"/>
+  <text x="40" y="43" fill="#54715B" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="700" letter-spacing="2">ONE CANCELLATION. ANOTHER OPPORTUNITY.</text>
+  <text x="38" y="93" fill="#213D2E" font-family="Georgia, 'Times New Roman', serif" font-size="37" letter-spacing="-.8">Keep the food moving. Keep every rule.</text>
+  <rect x="40" y="132" width="358" height="243" rx="16" fill="#FFF" stroke="#DCE2D6"/>
+  <rect x="461" y="132" width="358" height="243" rx="16" fill="#FFF" stroke="#DCE2D6"/>
+  <rect x="882" y="132" width="358" height="243" rx="16" fill="#193D2C"/>
+  <text x="63" y="167" fill="#6D7E6E" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="700" letter-spacing="1.5">01 / THE ORIGINAL PLAN</text>
+  <text x="63" y="245" fill="#253F2E" font-family="Georgia, 'Times New Roman', serif" font-size="66">25</text>
+  <text x="144" y="241" fill="#637665" font-family="Arial, Helvetica, sans-serif" font-size="17">portions</text>
+  <text x="63" y="284" fill="#283F2F" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700">Vegetarian rice → Shelter A</text>
+  <text x="63" y="315" fill="#637665" font-family="Arial, Helvetica, sans-serif" font-size="14">Halal · low-salt · declared allergen-free</text>
+  <rect x="63" y="333" width="163" height="25" rx="12.5" fill="#EEF2E4"/>
+  <text x="76" y="350" fill="#4C6850" font-family="Arial, Helvetica, sans-serif" font-size="11">Fixture checks pass</text>
+  <path d="M411 253H448" stroke="#63766A" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="484" y="167" fill="#6D7E6E" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="700" letter-spacing="1.5">02 / PLANS CHANGE</text>
+  <circle cx="514" cy="223" r="29" fill="#FAEDDB"/>
+  <path d="M505 214L523 232M523 214L505 232" stroke="#9E7244" stroke-width="2.5" stroke-linecap="round"/>
+  <text x="484" y="284" fill="#283F2F" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700">Shelter A cancels.</text>
+  <text x="484" y="315" fill="#637665" font-family="Arial, Helvetica, sans-serif" font-size="14">25 portions return to the rescue pool.</text>
+  <text x="484" y="348" fill="#637665" font-family="Arial, Helvetica, sans-serif" font-size="14">Consent + every safety gate are checked.</text>
+  <path d="M832 253H869" stroke="#63766A" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="905" y="167" fill="#ACCAA9" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="700" letter-spacing="1.5">03 / THE RESCUE PROPOSAL</text>
+  <text x="905" y="229" fill="#D7F298" font-family="Georgia, 'Times New Roman', serif" font-size="48">15</text>
+  <text x="972" y="221" fill="#F3F6EC" font-family="Arial, Helvetica, sans-serif" font-size="16">Community kitchen B</text>
+  <text x="972" y="244" fill="#ACC6AE" font-family="Arial, Helvetica, sans-serif" font-size="12">Within need and capacity</text>
+  <path d="M905 262H1217" stroke="#45664A"/>
+  <text x="905" y="311" fill="#D7F298" font-family="Georgia, 'Times New Roman', serif" font-size="48">10</text>
+  <text x="972" y="303" fill="#F3F6EC" font-family="Arial, Helvetica, sans-serif" font-size="16">Community fridge C</text>
+  <text x="972" y="326" fill="#ACC6AE" font-family="Arial, Helvetica, sans-serif" font-size="12">Within need and capacity</text>
+  <text x="905" y="355" fill="#CFDEC7" font-family="Arial, Helvetica, sans-serif" font-size="12">25 proposed · 0 left unallocated</text>
+  <path d="M40 407H1240" stroke="#DCE2D6"/>
+  <circle cx="47" cy="440" r="4" fill="#86A363"/>
+  <text x="61" y="444" fill="#5C725F" font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="600" letter-spacing="1">SIMULATED FIXTURES · REAL PLANNER · NO DELIVERY RECORDED</text>
+  <text x="1240" y="444" text-anchor="end" fill="#5C725F" font-family="Arial, Helvetica, sans-serif" font-size="12">Run it: python3 demo/scenario.py</text>
+</svg>

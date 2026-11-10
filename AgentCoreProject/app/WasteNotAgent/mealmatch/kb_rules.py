@@ -36,8 +36,15 @@ ROOM_TEMP_WINDOW_MINUTES: Final[dict[str, int | None]] = {
 # resolves to the poultry category, whose window is shorter than rice.
 FOOD_CATEGORY_KEYWORDS: Final[dict[str, tuple[str, ...]]] = {
     "cooked_meat_poultry": (
-        "chicken", "poultry", "beef", "lamb", "mutton", "meat",
-        "kabsa", "shawarma", "kofta",
+        "chicken",
+        "poultry",
+        "beef",
+        "lamb",
+        "mutton",
+        "meat",
+        "kabsa",
+        "shawarma",
+        "kofta",
     ),
     "cooked_seafood": ("fish", "seafood", "shrimp", "prawn"),
     "dairy_dessert": ("dessert", "custard", "pudding", "ice cream", "cheesecake", "dairy"),
@@ -53,8 +60,23 @@ FOOD_CATEGORY_KEYWORDS: Final[dict[str, tuple[str, ...]]] = {
 FORBIDDEN_TOKENS: Final[dict[str, tuple[str, ...]]] = {
     "halal": ("pork", "bacon", "ham", "lard", "non-halal", "alcohol", "wine", "beer", "rum"),
     "vegetarian": ("meat", "chicken", "poultry", "beef", "lamb", "mutton", "fish", "seafood", "shrimp", "gelatin"),
-    "vegan": ("meat", "chicken", "poultry", "beef", "lamb", "fish", "seafood", "dairy",
-              "milk", "cheese", "butter", "egg", "honey", "yogurt", "cream"),
+    "vegan": (
+        "meat",
+        "chicken",
+        "poultry",
+        "beef",
+        "lamb",
+        "fish",
+        "seafood",
+        "dairy",
+        "milk",
+        "cheese",
+        "butter",
+        "egg",
+        "honey",
+        "yogurt",
+        "cream",
+    ),
     "low-salt": ("salted", "brined", "cured", "pickled", "heavily-salted"),
     "diabetic-friendly": ("high-sugar", "sugary", "sweetened", "syrup", "candy", "dessert"),
     "gluten-free": ("wheat", "barley", "rye", "bread", "pasta", "flour", "gluten"),
@@ -74,7 +96,14 @@ SATISFYING_TOKENS: Final[dict[str, tuple[str, ...]]] = {
 
 # KB "Allergen handling": common allergens to flag.
 COMMON_ALLERGENS: Final[tuple[str, ...]] = (
-    "nuts", "peanuts", "shellfish", "eggs", "milk", "soy", "wheat", "sesame",
+    "nuts",
+    "peanuts",
+    "shellfish",
+    "eggs",
+    "milk",
+    "soy",
+    "wheat",
+    "sesame",
 )
 
 # --- Impact formulas ---------------------------------------------------------
@@ -95,9 +124,7 @@ def categorize_food(food_type: str) -> str:
     """
     text = food_type.strip().lower()
     matched: list[str] = [
-        category
-        for category, keywords in FOOD_CATEGORY_KEYWORDS.items()
-        if any(word in text for word in keywords)
+        category for category, keywords in FOOD_CATEGORY_KEYWORDS.items() if any(word in text for word in keywords)
     ]
     if not matched:
         # Unknown food: fall back to the most restrictive window in the table.

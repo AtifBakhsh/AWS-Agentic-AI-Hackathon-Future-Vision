@@ -1,0 +1,17 @@
+name: Feature request
+description: Propose an improvement to MealMatch.
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Proposed behavior
+      description: Describe the user action and expected result, including safety or consent requirements.
+    validations:
+      required: true

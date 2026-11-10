@@ -7,6 +7,9 @@ require explicit confirmation, and no SNS notification is ever published.
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Any
 
 from strands import tool
@@ -20,7 +23,7 @@ from .kb_rules import (
     WATER_LITRES_PER_MEAL,
     categorize_food,
 )
-from .models import Allocation, Surplus
+from .models import Allocation, Donor, Recipient, Surplus
 from .planner import evaluate_candidates, plan_allocations
 from .state import Listing
 
@@ -49,37 +52,52 @@ def _tags(raw: str) -> tuple[str, ...]:
     text = raw.strip().lower()
     if not text:
         return ()
-    return tuple(
-        part.strip()
-        for part in text.replace(";", ",").replace(" ", ",").split(",")
-        if part.strip()
-    )
+    return tuple(part.strip() for part in text.replace(";", ",").replace(" ", ",").split(",") if part.strip())
 
 
-def _distances(donor, recipients) -> dict[str, float]:
+def _distances(donor: Donor, recipients: list[Recipient]) -> dict[str, float]:
     """Straight-line km from donor to each recipient, for shortlisting only."""
     return {
         r.recipient_id: round(
-            routing.straight_line_km(
-                donor.latitude, donor.longitude, r.latitude, r.longitude
-            ),
+            routing.straight_line_km(donor.latitude, donor.longitude, r.latitude, r.longitude),
             3,
         )
         for r in recipients
     }
 
 
-def _verified_etas(donor, recipients) -> tuple[dict[str, int | None], dict[str, Any]]:
+def _verified_etas(donor: Donor, recipients: list[Recipient]) -> tuple[dict[str, int | None], dict[str, Any]]:
     """Verified ETA per recipient from the Routes API, plus the raw route legs."""
     etas: dict[str, int | None] = {}
     legs: dict[str, Any] = {}
     for r in recipients:
-        leg = routing.verified_route(
-            (donor.latitude, donor.longitude), (r.latitude, r.longitude)
-        )
+        leg = routing.verified_route((donor.latitude, donor.longitude), (r.latitude, r.longitude))
         etas[r.recipient_id] = leg.eta_minutes if leg else None
         legs[r.recipient_id] = leg
     return etas, legs
+
+
+def _invalidate_dispatch(listing: Listing) -> None:
+    """Any stop change requires a new verified route and dispatch."""
+    listing.driver_id = None
+    listing.route = None
+
+
+def _available_recipients() -> list[Recipient]:
+    """Do not allocate the same recorded capacity or need across listings twice."""
+    recipients = repository.load_recipients()
+    reserved: dict[str, int] = {}
+    for listing in state.all_listings():
+        for allocation in listing.active():
+            reserved[allocation.recipient_id] = reserved.get(allocation.recipient_id, 0) + allocation.portions
+    return [
+        replace(
+            r,
+            capacity=max(0, r.capacity - reserved.get(r.recipient_id, 0)),
+            need=max(0, r.need - reserved.get(r.recipient_id, 0)),
+        )
+        for r in recipients.values()
+    ]
 
 
 @tool
@@ -112,6 +130,32 @@ def register_surplus(
         A Decision Receipt with the listing id and the safety checks that
         apply to the listing itself.
     """
+    if (
+        not isinstance(donor_id, str)
+        or not isinstance(food_type, str)
+        or not food_type.strip()
+        or not isinstance(portions, int)
+        or isinstance(portions, bool)
+        or portions <= 0
+        or not isinstance(cooked_minutes_ago, int)
+        or isinstance(cooked_minutes_ago, bool)
+        or cooked_minutes_ago < 0
+        or not isinstance(holding_temp_c, (int, float))
+        or isinstance(holding_temp_c, bool)
+        or not math.isfinite(holding_temp_c)
+        or not isinstance(hours_remaining, (int, float))
+        or isinstance(hours_remaining, bool)
+        or not math.isfinite(hours_remaining)
+        or hours_remaining <= 0
+        or not isinstance(rescue_circle_opt_in, bool)
+        or not isinstance(dietary_info, str)
+        or not isinstance(allergens, str)
+    ):
+        return receipt.error(
+            "register_surplus",
+            "invalid surplus fields; require positive integer portions, non-negative cooking age, finite temperature and positive remaining hours",
+            "correct the fields and resubmit",
+        )
     donors = repository.load_donors()
     donor = donors.get(donor_id)
     if donor is None:
@@ -121,9 +165,7 @@ def register_surplus(
             "supply a seeded donor id",
         )
     if portions <= 0:
-        return receipt.error(
-            "register_surplus", "portions must be positive", "resubmit with portions >= 1"
-        )
+        return receipt.error("register_surplus", "portions must be positive", "resubmit with portions >= 1")
 
     parsed_allergens, was_declared = declared_allergens(allergens)
     surplus = Surplus(
@@ -139,6 +181,7 @@ def register_surplus(
         holding_temp_c=holding_temp_c,
         hours_remaining=hours_remaining,
         rescue_circle_opt_in=rescue_circle_opt_in,
+        registered_at=datetime.now(timezone.utc),
     )
     state.put(Listing(surplus=surplus))
     state.set_current(surplus.listing_id)
@@ -178,7 +221,7 @@ def register_surplus(
 
 
 @tool
-def find_matches(listing_id: str = "", allocate: bool = True) -> dict[str, Any]:
+def find_matches(listing_id: str = "", allocate: bool = False, donor_confirmed: bool = False) -> dict[str, Any]:
     """Rank recipients for a listing and optionally allocate portions.
 
     Runs every hard gate per recipient, verifies each ETA against the Amazon
@@ -186,7 +229,8 @@ def find_matches(listing_id: str = "", allocate: bool = True) -> dict[str, Any]:
 
     Args:
         listing_id: Listing id returned by register_surplus.
-        allocate: When true, record the resulting allocation in demo state.
+        allocate: When true and donor_confirmed, record the allocation in demo state.
+        donor_confirmed: Explicit permission to commit an initial allocation.
 
     Returns:
         A Decision Receipt with checks, exclusions, and the allocation.
@@ -200,21 +244,39 @@ def find_matches(listing_id: str = "", allocate: bool = True) -> dict[str, Any]:
             listing_id or None,
         )
 
+    if listing.delivered:
+        return receipt.error("find_matches", "listing already delivered", "register new surplus", listing_id)
+    if listing.cancellations:
+        return receipt.error(
+            "find_matches",
+            "cancelled surplus must use Rescue Circle consent checks",
+            "call run_rescue_circle",
+            listing_id,
+        )
+    if not isinstance(allocate, bool):
+        return receipt.error("find_matches", "allocate must be a boolean", "supply allocate=true or false", listing_id)
+    if allocate and donor_confirmed is not True:
+        return receipt.error(
+            "find_matches",
+            "allocation requires explicit donor confirmation",
+            "preview with allocate=false or obtain confirmation",
+            listing_id,
+        )
     surplus = listing.surplus
     donor = repository.load_donors()[surplus.donor_id]
-    recipients = list(repository.load_recipients().values())
+    recipients = _available_recipients()
 
     distances = _distances(donor, recipients)
     etas, legs = _verified_etas(donor, recipients)
 
     already = listing.allocated_recipient_ids()
     available = listing.unallocated_portions
-    candidates = evaluate_candidates(
-        surplus, recipients, distances, etas, available, exclude=already
-    )
+    candidates = evaluate_candidates(surplus, recipients, distances, etas, available, exclude=already)
     plan = plan_allocations(candidates, available)
 
     if allocate:
+        if plan:
+            _invalidate_dispatch(listing)
         for entry in plan:
             chosen = next(c for c in candidates if c.recipient.recipient_id == entry.recipient_id)
             listing.allocations.append(
@@ -247,7 +309,11 @@ def find_matches(listing_id: str = "", allocate: bool = True) -> dict[str, Any]:
         allocation=allocation_rows,
         route=legs.get(plan[0].recipient_id) if plan else None,
         next_action=(
-            "call dispatch_driver to assign an available driver"
+            (
+                "call dispatch_driver to assign an available driver"
+                if allocate
+                else "proposal only; obtain donor confirmation then call find_matches with allocate=true and donor_confirmed=true"
+            )
             if plan
             else "no eligible recipient; do not allocate"
         ),
@@ -299,6 +365,7 @@ def record_cancellation(recipient_id: str, listing_id: str = "") -> dict[str, An
             listing_id,
         )
 
+    _invalidate_dispatch(listing)
     target.status = "cancelled"
     listing.cancellations.append(recipient_id)
     state.put(listing)
@@ -309,8 +376,7 @@ def record_cancellation(recipient_id: str, listing_id: str = "") -> dict[str, An
         listing_id=listing_id,
         checks=[],
         allocation=[
-            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status}
-            for a in listing.allocations
+            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status} for a in listing.allocations
         ],
         next_action=(
             "call run_rescue_circle; donor opted in so no confirmation is required"
@@ -350,8 +416,14 @@ def run_rescue_circle(listing_id: str = "", donor_confirmed: bool = False) -> di
             listing_id or None,
         )
 
+    if listing.delivered:
+        return receipt.error("run_rescue_circle", "listing already delivered", "register new surplus", listing_id)
+    if not listing.cancellations:
+        return receipt.error(
+            "run_rescue_circle", "no cancellation recorded", "use find_matches for initial allocation", listing_id
+        )
     surplus = listing.surplus
-    if not surplus.rescue_circle_opt_in and not donor_confirmed:
+    if not surplus.rescue_circle_opt_in and donor_confirmed is not True:
         return receipt.error(
             "run_rescue_circle",
             "donor did not opt into Rescue Circle and has not confirmed",
@@ -369,7 +441,7 @@ def run_rescue_circle(listing_id: str = "", donor_confirmed: bool = False) -> di
         )
 
     donor = repository.load_donors()[surplus.donor_id]
-    recipients = list(repository.load_recipients().values())
+    recipients = _available_recipients()
     distances = _distances(donor, recipients)
     etas, legs = _verified_etas(donor, recipients)
 
@@ -378,6 +450,8 @@ def run_rescue_circle(listing_id: str = "", donor_confirmed: bool = False) -> di
     candidates = evaluate_candidates(surplus, recipients, distances, etas, freed, exclude=exclude)
     plan = plan_allocations(candidates, freed)
 
+    if plan:
+        _invalidate_dispatch(listing)
     for entry in plan:
         chosen = next(c for c in candidates if c.recipient.recipient_id == entry.recipient_id)
         listing.allocations.append(
@@ -415,13 +489,15 @@ def run_rescue_circle(listing_id: str = "", donor_confirmed: bool = False) -> di
             f"{freed} portions freed by cancellation ({', '.join(listing.cancellations)})",
             f"{placed} portions reallocated across {len(plan)} recipient(s)",
             f"{freed - placed} portions still unplaced",
-            "authorised by donor opt-in" if surplus.rescue_circle_opt_in else "authorised by explicit donor confirmation",
+            "authorised by donor opt-in"
+            if surplus.rescue_circle_opt_in
+            else "authorised by explicit donor confirmation",
         ],
     )
 
 
 @tool
-def dispatch_driver(listing_id: str = "") -> dict[str, Any]:
+def dispatch_driver(listing_id: str = "", donor_confirmed: bool = False) -> dict[str, Any]:
     """Assign an available driver and verify the multi-stop route.
 
     Reads driver availability from the seeded drivers table and verifies the
@@ -431,6 +507,7 @@ def dispatch_driver(listing_id: str = "") -> dict[str, Any]:
     Args:
         listing_id: Listing id with at least one active allocation. Leave empty
             to use the current listing.
+        donor_confirmed: Explicit permission to dispatch, unless the donor opted in.
 
     Returns:
         A Decision Receipt with the assigned driver and the verified route.
@@ -444,13 +521,27 @@ def dispatch_driver(listing_id: str = "") -> dict[str, Any]:
             listing_id or None,
         )
 
+    if listing.delivered:
+        return receipt.error("dispatch_driver", "listing already delivered", "no further action", listing_id)
+    if not listing.surplus.rescue_circle_opt_in and donor_confirmed is not True:
+        return receipt.error(
+            "dispatch_driver",
+            "dispatch requires explicit donor confirmation or opt-in",
+            "obtain donor confirmation then retry with donor_confirmed=true",
+            listing_id,
+        )
     active = listing.active()
     if not active:
         return receipt.error(
             "dispatch_driver", "no active allocation to dispatch", "allocate recipients first", listing_id
         )
 
-    drivers = repository.available_drivers()
+    busy = {
+        other.driver_id
+        for other in state.all_listings()
+        if other is not listing and not other.delivered and other.driver_id
+    }
+    drivers = [d for d in repository.available_drivers() if d.driver_id not in busy]
     if not drivers:
         return receipt.error(
             "dispatch_driver",
@@ -469,33 +560,47 @@ def dispatch_driver(listing_id: str = "") -> dict[str, Any]:
         waypoints=[(s.latitude, s.longitude) for s in stops[:-1]],
     )
 
-    arrival = None
+    _invalidate_dispatch(listing)
+    dispatch_checks = []
     if route is not None:
-        from .gates import check_arrival_before_expiry
-
-        arrival = check_arrival_before_expiry(listing.surplus, route.eta_minutes)
+        for index, (allocation, recipient) in enumerate(zip(active, stops)):
+            # A total-route ETA cannot verify an earlier stop's opening time.
+            # Verify each cumulative prefix with the same preceding waypoints.
+            arrival_route = (
+                route
+                if index == len(stops) - 1
+                else routing.verified_route(
+                    (donor.latitude, donor.longitude),
+                    (recipient.latitude, recipient.longitude),
+                    waypoints=[(s.latitude, s.longitude) for s in stops[:index]],
+                )
+            )
+            dispatch_checks.extend(
+                evaluate_recipient(
+                    listing.surplus,
+                    recipient,
+                    allocation.portions,
+                    arrival_route.eta_minutes if arrival_route else None,
+                )
+            )
 
     if route is None:
         next_action = "route unverified; do not dispatch until a route is verified"
-    elif arrival is not None and arrival.blocking:
-        next_action = "verified route arrives too late; re-plan with fewer stops"
+    elif first_blocking(dispatch_checks):
+        next_action = "dispatch safety checks blocked the route; re-plan and verify receiving windows"
     else:
         listing.driver_id = driver.driver_id
         listing.route = route
         state.put(listing)
         next_action = (
-            "await explicit delivery confirmation, then call confirm_delivery "
-            f"with confirmation='{CONFIRM_PHRASE}'"
+            f"await explicit delivery confirmation, then call confirm_delivery with confirmation='{CONFIRM_PHRASE}'"
         )
 
     return receipt.build(
         "dispatch_driver",
         listing_id=listing_id,
-        checks=[arrival] if arrival else [],
-        allocation=[
-            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status}
-            for a in active
-        ],
+        checks=dispatch_checks,
+        allocation=[{"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status} for a in active],
         route=route,
         next_action=next_action,
         notes=[
@@ -528,7 +633,7 @@ def confirm_delivery(confirmation: str, listing_id: str = "") -> dict[str, Any]:
             listing_id or None,
         )
 
-    if confirmation.strip() != CONFIRM_PHRASE:
+    if not isinstance(confirmation, str) or confirmation.strip() != CONFIRM_PHRASE:
         return receipt.error(
             "confirm_delivery",
             "refused: explicit confirmation absent; nothing recorded",
@@ -543,6 +648,10 @@ def confirm_delivery(confirmation: str, listing_id: str = "") -> dict[str, Any]:
             listing_id,
         )
 
+    if not listing.active():
+        return receipt.error(
+            "confirm_delivery", "refused: no active allocations", "allocate and dispatch first", listing_id
+        )
     for allocation in listing.active():
         allocation.status = "delivered"
     listing.delivered = True
@@ -553,8 +662,7 @@ def confirm_delivery(confirmation: str, listing_id: str = "") -> dict[str, Any]:
         listing_id=listing_id,
         checks=[],
         allocation=[
-            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status}
-            for a in listing.active()
+            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status} for a in listing.active()
         ],
         route=listing.route,
         next_action="call get_impact to report meals rescued",
@@ -593,15 +701,10 @@ def get_impact(listing_id: str = "") -> dict[str, Any]:
         listing_id=listing_id,
         checks=[],
         allocation=[
-            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status}
-            for a in listing.allocations
+            {"recipient_id": a.recipient_id, "portions": a.portions, "status": a.status} for a in listing.allocations
         ],
         route=listing.route,
-        next_action=(
-            "confirm delivery before impact can be reported"
-            if meals == 0
-            else "impact reported"
-        ),
+        next_action=("confirm delivery before impact can be reported" if meals == 0 else "impact reported"),
         notes=[
             f"{pending} portions allocated but not yet delivered and therefore excluded",
             "formulas from Knowledge Base dietary-and-impact.md",

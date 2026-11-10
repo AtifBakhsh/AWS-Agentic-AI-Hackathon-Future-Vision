@@ -32,7 +32,7 @@ def straight_line_km(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
     d_lat = p2 - p1
     d_lon = math.radians(lon2 - lon1)
     a = math.sin(d_lat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(d_lon / 2) ** 2
-    return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
+    return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(min(1.0, max(0.0, a))))
 
 
 def verified_route(
@@ -67,7 +67,12 @@ def verified_route(
     if "Duration" not in summary or "Distance" not in summary:
         return None
 
+    duration, distance = summary["Duration"], summary["Distance"]
+    if not all(
+        isinstance(value, (int, float)) and math.isfinite(value) and value >= 0 for value in (duration, distance)
+    ):
+        return None
     return RouteLeg(
-        distance_km=round(summary["Distance"] / 1000.0, 2),
-        eta_minutes=max(1, round(summary["Duration"] / 60.0)),
+        distance_km=round(distance / 1000.0, 2),
+        eta_minutes=max(1, math.ceil(duration / 60.0)),
     )

@@ -1,20 +1,25 @@
-import os, json, urllib.parse, urllib.request
+"""MealMatch's AgentCore entrypoint.
+
+Local MealMatch tools are the default in development and managed runtimes. Set
+MEALMATCH_TOOL_MODE=gateway explicitly to use the legacy WasteNot MCP gateway.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.parse
+import urllib.request
+from typing import Any
+
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
-from strands import Agent
-from strands.models import BedrockModel
-from strands.tools.mcp import MCPClient
 from mcp.client.streamable_http import streamablehttp_client
+from strands import Agent
+from strands.tools.mcp import MCPClient
+
+from model.load import load_model
 
 REGION = "us-west-2"
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
-# The gateway MCP URL is injected by the AgentCore CLI at deploy as
-# AGENTCORE_GATEWAY_<NAME>_URL (gateway "workshop-gateway" -> WORKSHOP_GATEWAY).
-GATEWAY_URL = os.environ.get("AGENTCORE_GATEWAY_WORKSHOP_GATEWAY_URL", os.environ.get("GATEWAY_URL", ""))
-TOKEN_ENDPOINT = os.environ.get("GATEWAY_TOKEN_ENDPOINT", "")
-CLIENT_ID = os.environ.get("GATEWAY_CLIENT_ID", "")
-CLIENT_SECRET = os.environ.get("GATEWAY_CLIENT_SECRET", "")
-SCOPE = os.environ.get("GATEWAY_SCOPE", "")
-
 SYSTEM_PROMPT = """You are WasteNot, a food-rescue coordinator. Classify food and safe
 holding time, match nearby recipients by need and distance, exclude any whose dietary
 constraints the food violates (a hard rule), dispatch a driver, notify parties, and
@@ -22,7 +27,9 @@ record impact."""
 
 # MealMatch adds the Rescue Circle workflow on top of the WasteNot base prompt.
 # Safety rules live in tool code, so the prompt must not be trusted to enforce them.
-MEALMATCH_PROMPT = SYSTEM_PROMPT + """
+MEALMATCH_PROMPT = (
+    SYSTEM_PROMPT
+    + """
 
 You are running as MealMatch, a Riyadh-focused food-rescue coordinator, with local
 tools backed by the seeded workshop tables.
@@ -36,15 +43,17 @@ Rules you must follow:
   its own. Always call the tool immediately with no listing_id and let it resolve the
   current listing. The only time there is no current listing is right after reset_demo,
   before register_surplus.
-- NEVER ask the user "shall I proceed" or for confirmation to move to the next step.
-  When the user names an action, call the matching tool right away:
+- When the user names an action, call the matching tool right away, passing only
+  consent actually given by that user. If the tool requests donor confirmation,
+  ask for it and leave the action pending until the user authorizes it:
     "find matches" -> find_matches
     "cancelled" / "record cancellation" -> record_cancellation
     "rescue circle" -> run_rescue_circle
     "dispatch" -> dispatch_driver
     "impact" -> get_impact
-- The ONLY exception is confirm_delivery, which needs the exact word CONFIRM. Do not
-  invent or record a delivery otherwise.
+- confirm_delivery needs the user's exact word CONFIRM. Do not invent or record
+  a delivery otherwise. Do not infer donor_confirmed from a request to preview a
+  plan, dispatch_confirmed from matching, or donor opt-in from a prior demo.
 - Expiry, holding temperature, Halal, dietary, allergen, capacity, and
   arrival-before-expiry are enforced in tool code. Never override or excuse a failed
   gate, and never re-run a tool hoping for a different verdict.
@@ -67,39 +76,90 @@ OUTPUT FORMAT - keep it clean and simple:
 - When several gates pass, say "all N checks passed" rather than listing each one,
   unless a gate fails - then name the failed gate and why.
 - Keep each reply under about 8 lines. Be crisp and readable, not decorated."""
+)
 
-def _gateway_token():
-    body = urllib.parse.urlencode({"grant_type": "client_credentials",
-        "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "scope": SCOPE}).encode()
-    req = urllib.request.Request(TOKEN_ENDPOINT, data=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req) as r:
-        return json.load(r)["access_token"]
 
-def _gateway_client():
+def _https_url(value: str, setting: str) -> str:
+    """Reject insecure endpoints before sending an authentication secret."""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError(f"{setting} must be an HTTPS URL without embedded credentials")
+    return value
+
+
+def _gateway_token() -> str:
+    """Obtain a gateway token without persisting or logging its client secret."""
+    endpoint = _https_url(os.environ.get("GATEWAY_TOKEN_ENDPOINT", ""), "GATEWAY_TOKEN_ENDPOINT")
+    client_id = os.environ.get("GATEWAY_CLIENT_ID", "")
+    secret = os.environ.get("GATEWAY_CLIENT_SECRET", "")
+    parameter = os.environ.get("GATEWAY_CLIENT_SECRET_PARAMETER", "")
+    if parameter:
+        import boto3
+
+        secret = boto3.client("ssm", region_name=REGION).get_parameter(Name=parameter, WithDecryption=True)[
+            "Parameter"
+        ]["Value"]
+    if not client_id or not secret:
+        raise ValueError("Gateway mode requires a client ID and a client secret or SecureString parameter")
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": secret,
+            "scope": os.environ.get("GATEWAY_SCOPE", ""),
+        }
+    ).encode()
+    request = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            token = json.load(response).get("access_token")
+    except Exception:
+        raise RuntimeError("Gateway authentication failed; check the configured endpoint and credentials") from None
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("Gateway authentication returned no access token")
+    return token
+
+
+def _gateway_client() -> MCPClient:
+    url = _https_url(
+        os.environ.get("AGENTCORE_GATEWAY_WORKSHOP_GATEWAY_URL") or os.environ.get("GATEWAY_URL", ""),
+        "GATEWAY_URL",
+    )
     token = _gateway_token()
-    return MCPClient(lambda: streamablehttp_client(GATEWAY_URL,
-        headers={"Authorization": f"Bearer {token}"}))
+    return MCPClient(lambda: streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}))
+
 
 app = BedrockAgentCoreApp()
-model = BedrockModel(model_id=MODEL_ID, region_name=REGION)
+
 
 @app.entrypoint
-def handler(event):
-    prompt = event.get("prompt", "")
-    if GATEWAY_URL:
-        gw = _gateway_client()
-        with gw:
-            agent = Agent(model=model, system_prompt=SYSTEM_PROMPT, tools=gw.list_tools_sync())
-            return agent(prompt)
-    # No gateway (local `agentcore dev`): fall back to MealMatch local tools.
+def handler(event: Any) -> dict[str, str]:
+    """Validate the request before any model, credentials, or tool initialization."""
+    if not isinstance(event, dict):
+        raise ValueError("Invocation payload must be a JSON object")
+    prompt = event.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    mode = os.environ.get("MEALMATCH_TOOL_MODE", "local").lower()
+    if mode not in {"local", "gateway"}:
+        raise ValueError("MEALMATCH_TOOL_MODE must be local or gateway")
+    model = load_model()
+    if mode == "gateway":
+        with _gateway_client() as gateway:
+            agent = Agent(
+                model=model, system_prompt=MEALMATCH_PROMPT, tools=gateway.list_tools_sync(), callback_handler=None
+            )
+            return {"result": str(agent(prompt))}
+
     from mealmatch import MEALMATCH_TOOLS
 
-    agent = Agent(model=model, system_prompt=MEALMATCH_PROMPT, tools=MEALMATCH_TOOLS)
-    return agent(prompt)
+    agent = Agent(model=model, system_prompt=MEALMATCH_PROMPT, tools=MEALMATCH_TOOLS, callback_handler=None)
+    return {"result": str(agent(prompt))}
 
-# Guard app.run() so the local inspector can import this module without starting a
-# second event loop. The AgentCore Runtime container launches main.py as __main__,
-# so app.run() still executes on deploy.
+
 if __name__ == "__main__":
     app.run()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 GateStatus = Literal["pass", "fail", "unverified"]
@@ -38,6 +39,8 @@ class Recipient:
     longitude: float
     dietary_needs: tuple[str, ...]
     allergens: tuple[str, ...] | None  # None means "not recorded in the table"
+    receiving_from: datetime | None = None
+    receiving_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ class Surplus:
     holding_temp_c: float
     hours_remaining: float
     rescue_circle_opt_in: bool
+    registered_at: datetime | None = None
 
 
 @dataclass(frozen=True)
