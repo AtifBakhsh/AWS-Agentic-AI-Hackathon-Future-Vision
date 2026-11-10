@@ -64,4 +64,6 @@ jobs:
           cache-dependency-path: AgentCoreProject/agentcore/cdk/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: Prepare sanitized AgentCore configuration
+        run: cp ../agentcore.example.json ../agentcore.json
       - run: npm test -- --runInBand
